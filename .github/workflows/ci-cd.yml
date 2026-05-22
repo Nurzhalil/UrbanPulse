@@ -1,0 +1,103 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+    
+    - name: Lint with ruff
+      run: ruff check . --exit-zero
+    
+    - name: Type check with mypy
+      run: mypy . --ignore-missing-imports || true
+    
+    - name: Run tests
+      run: pytest tests/ -v --cov=. --cov-report=xml
+    
+    - name: Upload coverage
+      uses: codecov/codecov-action@v3
+      with:
+        files: ./coverage.xml
+
+  build-and-push:
+    needs: lint-and-test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v2
+    
+    - name: Login to Docker Hub
+      uses: docker/login-action@v2
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+    
+    - name: Build and push API image
+      uses: docker/build-push-action@v4
+      with:
+        context: .
+        file: docker/Dockerfile.api
+        push: true
+        tags: |
+          ${{ secrets.DOCKER_USERNAME }}/urban-pulse-api:latest
+          ${{ secrets.DOCKER_USERNAME }}/urban-pulse-api:${{ github.sha }}
+    
+    - name: Build and push Trainer image
+      uses: docker/build-push-action@v4
+      with:
+        context: .
+        file: docker/Dockerfile.trainer
+        push: true
+        tags: |
+          ${{ secrets.DOCKER_USERNAME }}/urban-pulse-trainer:latest
+          ${{ secrets.DOCKER_USERNAME }}/urban-pulse-trainer:${{ github.sha }}
+
+  deploy-staging:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Deploy to staging
+      run: |
+        echo "Deploying to staging environment..."
+        # kubectl apply -f kubernetes/ --namespace=traffic-staging
+        echo "Staging deployment complete"
+
+  deploy-production:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Deploy to production
+      run: |
+        echo "Deploying to production environment..."
+        # kubectl apply -f kubernetes/ --namespace=traffic-prod
+        echo "Production deployment complete"

@@ -1,0 +1,104 @@
+model:
+  name: "Graph WaveNet"
+  n_nodes: 200
+  n_features: 3
+  hidden_dim: 32
+  num_layers: 2
+  dropout: 0.5
+  T_window: 12
+  H_horizon: 6
+
+training:
+  batch_size: 32
+  learning_rate: 0.001
+  num_epochs: 100
+  early_stopping_patience: 20
+  optimizer: "Adam"
+  loss_function: "MAE"
+  
+  # Data split (time-based)
+  train_split: 0.7
+  val_split: 0.1
+  test_split: 0.2
+
+data:
+  raw_path: "./data/raw"
+  processed_path: "./data/processed"
+  splits_path: "./data/splits"
+  
+  # Time series
+  frequency: "5min"
+  min_history: "365days"
+  
+  # Normalization
+  normalize_method: "zscore"
+  normalize_per_node: true
+
+preprocessing:
+  # Missing data
+  max_interpolation_gap: 6  # 30 minutes
+  fill_method: "hour_of_day_mean"
+  
+  # Outliers
+  outlier_method: "iqr"
+  outlier_threshold: 3
+  
+  # Duplicates
+  remove_duplicates: true
+
+graph:
+  # Adjacency matrix
+  distance_threshold: 1000  # meters
+  gaussian_kernel: true
+  normalize_laplacian: true
+  
+  # Sensor mapping
+  snap_radius: 50  # meters
+
+inference:
+  # Model export
+  export_onnx: true
+  onnx_opset: 13
+  
+  # Caching
+  enable_redis_cache: true
+  cache_ttl: 300  # 5 minutes
+  
+  # Batch inference
+  batch_size: 64
+
+deployment:
+  # Docker
+  docker_registry: "urban-pulse"
+  
+  # Kubernetes
+  k8s_namespace: "traffic"
+  replicas: 3
+  
+  # Resources
+  cpu_request: "500m"
+  cpu_limit: "1000m"
+  memory_request: "512Mi"
+  memory_limit: "1Gi"
+  
+  # HPA
+  hpa_min_replicas: 2
+  hpa_max_replicas: 10
+  hpa_cpu_threshold: 70
+
+monitoring:
+  prometheus_enabled: true
+  prometheus_port: 8001
+  
+  grafana_enabled: true
+  
+  # Model drift monitoring
+  enable_drift_detection: true
+  drift_threshold: 0.2  # 20% MAE increase
+
+logging:
+  level: "INFO"
+  format: "json"
+  file_path: "./logs/app.log"
+  max_file_size: "100MB"
+  backup_count: 10

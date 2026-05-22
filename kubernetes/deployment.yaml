@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: urban-pulse-api
+  namespace: traffic
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: urban-pulse-api
+  template:
+    metadata:
+      labels:
+        app: urban-pulse-api
+    spec:
+      containers:
+      - name: api
+        image: urban-pulse/api:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        
+        env:
+        - name: POSTGRES_HOST
+          value: postgres-service
+        - name: REDIS_HOST
+          value: redis-service
+        - name: MODEL_PATH
+          value: /models/graph_wavenet.pt
+        - name: LOG_LEVEL
+          value: INFO
+        
+        # Resource limits
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        
+        # Probes
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+        
+        # Volume mounts
+        volumeMounts:
+        - name: models
+          mountPath: /models
+          readOnly: true
+      
+      volumes:
+      - name: models
+        persistentVolumeClaim:
+          claimName: models-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: urban-pulse-api-service
+  namespace: traffic
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  selector:
+    app: urban-pulse-api
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: urban-pulse-api-hpa
+  namespace: traffic
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: urban-pulse-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: model-retraining
+  namespace: traffic
+spec:
+  schedule: "0 2 * * 0"  # Every Sunday at 2 AM
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: trainer
+            image: urban-pulse/trainer:latest
+            env:
+            - name: POSTGRES_HOST
+              value: postgres-service
+            - name: MLFLOW_TRACKING_URI
+              value: http://mlflow-service:5000
+            resources:
+              requests:
+                memory: "2Gi"
+                cpu: "2"
+              limits:
+                memory: "4Gi"
+                cpu: "4"
+          restartPolicy: OnFailure

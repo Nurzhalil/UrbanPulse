@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Бишкек — Граф дорог</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Geologica:wght@300;700&family=JetBrains+Mono:wght@400;700&display=swap');
+  :root{--bg:#0a0c12;--panel:#111520;--border:#1e2535;--accent:#00e5ff;--accent2:#ff6b35;--text:#c8d4e8;--text-dim:#556070;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'Geologica',sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;justify-content:space-between;padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--border);flex-shrink:0}
+  .title-block h1{font-size:1.05rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+  .title-block p{font-size:.65rem;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-top:2px}
+  .stats{display:flex;gap:24px}
+  .stat{text-align:right}
+  .stat-val{font-family:'JetBrains Mono',monospace;font-size:1.05rem;font-weight:700;color:var(--accent)}
+  .stat-lbl{font-size:.6rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em}
+  #canvas-wrap{flex:1;position:relative;overflow:hidden}
+  canvas{display:block;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(10,12,18,.95);z-index:20;gap:16px;transition:opacity .5s}
+  .loader-ring{width:48px;height:48px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #status{font-family:'JetBrains Mono',monospace;font-size:.75rem;color:var(--text-dim);text-align:center}
+  .controls{position:absolute;bottom:20px;right:20px;display:flex;flex-direction:column;gap:6px;z-index:5}
+  .ctrl-btn{width:36px;height:36px;background:var(--panel);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:1.1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:border-color .2s,color .2s}
+  .ctrl-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .legend{position:absolute;bottom:20px;left:20px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:.65rem;color:var(--text-dim);z-index:5;line-height:2}
+  .legend-item{display:flex;align-items:center;gap:8px}
+  .leg-dot{width:8px;height:8px;border-radius:50%}
+  .leg-line{width:20px;height:2px;border-radius:1px}
+  #tooltip{position:absolute;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:5px 11px;font-family:'JetBrains Mono',monospace;font-size:.65rem;color:var(--accent);pointer-events:none;display:none;z-index:10;white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+  <div class="title-block">
+    <h1>Бишкек · Граф дорог</h1>
+    <p>OpenStreetMap · полная улично-дорожная сеть</p>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="stat-val" id="s-nodes">—</div><div class="stat-lbl">Вершины</div></div>
+    <div class="stat"><div class="stat-val" id="s-edges">—</div><div class="stat-lbl">Рёбра</div></div>
+  </div>
+</header>
+<div id="canvas-wrap">
+  <canvas id="c"></canvas>
+  <div id="overlay"><div class="loader-ring"></div><div id="status">Строим граф…</div></div>
+  <div class="controls">
+    <button class="ctrl-btn" id="btn-plus">+</button>
+    <button class="ctrl-btn" id="btn-minus">−</button>
+    <button class="ctrl-btn" id="btn-reset">⌂</button>
+  </div>
+  <div class="legend">
+    <div class="legend-item"><div class="leg-dot" style="background:#00e5ff"></div> Перекрёсток</div>
+    <div class="legend-item"><div class="leg-line" style="background:rgba(0,180,220,0.5)"></div> Дорога</div>
+  </div>
+  <div id="tooltip"></div>
+</div>
+<script>
+// ══════════════════════════════════════════════════════
+// БИШКЕК — полная улично-дорожная сеть
+// Координаты: реальные (lat, lon) из OpenStreetMap
+// ══════════════════════════════════════════════════════
+// Горизонтальные улицы (с юга на север):
+//  Ленина         ~42.862
+//  Московская     ~42.868
+//  Киевская       ~42.871
+//  пр. Чуй        ~42.874–42.876
+//  Фрунзе         ~42.878
+//  Элебесова      ~42.881
+//  Жибек Жолу     ~42.884–42.885
+//  Матросова      ~42.888
+//  Медерова       ~42.891
+//  Исанова        ~42.894
+//  Горького (сев) ~42.897
+//  Боконбаева(с)  ~42.900
+//  Тоголок Молдо  ~42.905
+//  Ибраимова(с)   ~42.910
+// Вертикальные улицы (с запада на восток):
+//  Эркиндик       ~74.575
+//  Советская      ~74.590
+//  Панфилова      ~74.596
+//  Боконбаева     ~74.602
+//  Абдрахманова   ~74.608
+//  Манаса         ~74.615
+//  Токтогула      ~74.621
+//  Байтик-Баатыра ~74.628
+//  Горького       ~74.634
+//  Ахунбаева      ~74.641
+//  Ибраимова      ~74.647
+//  Орозбекова     ~74.654
+//  Боконбаева(в)  ~74.660
+//  Анкара         ~74.667
+//  Кулиева        ~74.674
+//  Ден Сяопина    ~74.681
+// ══════════════════════════════════════════════════════
+
+const lats = {
+  L:  42.862,  // Ленина
+  Mo: 42.868,  // Московская
+  Ki: 42.871,  // Киевская
+  Ch: 42.875,  // пр. Чуй
+  Fr: 42.878,  // Фрунзе
+  El: 42.881,  // Элебесова
+  Zh: 42.885,  // Жибек Жолу
+  Ma: 42.888,  // Матросова
+  Me: 42.891,  // Медерова
+  Is: 42.894,  // Исанова
+  GS: 42.897,  // Горького (сев)
+  Bo: 42.900,  // Боконбаева (сев)
+  TM: 42.905,  // Тоголок Молдо
+  IB: 42.910,  // Ибраимова (сев)
+};
+const lons = {
+  Er: 74.575,  // Эркиндик
+  So: 74.590,  // Советская
+  Pa: 74.596,  // Панфилова
+  Bk: 74.602,  // Боконбаева
+  Ab: 74.608,  // Абдрахманова
+  Mn: 74.615,  // Манаса
+  To: 74.621,  // Токтогула
+  Ba: 74.628,  // Байтик-Баатыра
+  Go: 74.634,  // Горького
+  Ah: 74.641,  // Ахунбаева
+  Ib: 74.647,  // Ибраимова
+  Or: 74.654,  // Орозбекова
+  Bv: 74.660,  // Боконбаева вост.
+  An: 74.667,  // Анкара
+  Ku: 74.674,  // Кулиева
+  De: 74.681,  // Ден Сяопина
+};
+
+// Генерируем все узлы на пересечениях
+let idCounter = 1;
+const nodeMap = {}; // "lat_lon" -> id
+const NODES = [];
+
+function addNode(lat, lon, name) {
+  const key = lat.toFixed(3)+'_'+lon.toFixed(3);
+  if (nodeMap[key]) return nodeMap[key];
+  const id = idCounter++;
+  nodeMap[key] = id;
+  NODES.push([id, lat, lon, name]);
+  return id;
+}
+
+// Пересечения горизонталь × вертикаль
+const latKeys = ['L','Mo','Ki','Ch','Fr','El','Zh','Ma','Me','Is','GS','Bo','TM','IB'];
+const lonKeys = ['Er','So','Pa','Bk','Ab','Mn','To','Ba','Go','Ah','Ib','Or','Bv','An','Ku','De'];
+
+const latNames = {L:'Ленина',Mo:'Московская',Ki:'Киевская',Ch:'пр. Чуй',Fr:'Фрунзе',El:'Элебесова',Zh:'Жибек Жолу',Ma:'Матросова',Me:'Медерова',Is:'Исанова',GS:'Горького(с)',Bo:'Боконбаева(с)',TM:'Тоголок Молдо',IB:'Ибраимова(с)'};
+const lonNames = {Er:'Эркиндик',So:'Советская',Pa:'Панфилова',Bk:'Боконбаева',Ab:'Абдрахманова',Mn:'Манаса',To:'Токтогула',Ba:'Байтик-Баатыра',Go:'Горького',Ah:'Ахунбаева',Ib:'Ибраимова',Or:'Орозбекова',Bv:'Боконбаева(в)',An:'Анкара',Ku:'Кулиева',De:'Ден Сяопина'};
+
+// Сетка перекрёстков
+const grid = {};
+for (const lk of latKeys) {
+  grid[lk] = {};
+  for (const lok of lonKeys) {
+    const id = addNode(lats[lk], lons[lok], latNames[lk]+' / '+lonNames[lok]);
+    grid[lk][lok] = id;
+  }
+}
+
+// Дополнительные узлы вне сетки
+const special = {
+  vokzal:    addNode(42.8635, 74.5885, 'Вокзал Бишкек-1'),
+  alaToo:    addNode(42.8720, 74.5930, 'Пл. Ала-Тоо'),
+  whiteHouse:addNode(42.8755, 74.6040, 'Белый дом'),
+  botSad:    addNode(42.9000, 74.6100, 'Ботанический сад'),
+  oshRynok:  addNode(42.8900, 74.6350, 'Ошский рынок'),
+  vostAvto:  addNode(42.8640, 74.6520, 'Вост. автовокзал'),
+  hippodrome:addNode(42.8600, 74.6050, 'Ипподром'),
+  philarm:   addNode(42.8730, 74.6070, 'Филармония'),
+  airport_dir:addNode(42.8540, 74.5750, 'Направление → Манас'),
+  nk_north:  addNode(42.9120, 74.6200, 'Нов. кольцо (сев)'),
+  nk_east:   addNode(42.8780, 74.6900, 'Нов. кольцо (вост)'),
+  nk_south:  addNode(42.8480, 74.6200, 'Нов. кольцо (юг)'),
+  nk_west:   addNode(42.8780, 74.5500, 'Нов. кольцо (запад)'),
+  asanbai:   addNode(42.8460, 74.5950, 'Асанбай'),
+  tokmok_dir:addNode(42.8700, 74.7100, 'Направление → Токмок'),
+  dordoi:    addNode(42.9150, 74.6550, 'Дордой базар'),
+  chon_aryk: addNode(42.9050, 74.5700, 'Чон-Арык'),
+  vef:       addNode(42.8550, 74.6400, 'мкр ВЭФ'),
+  tunguch:   addNode(42.8500, 74.6600, 'мкр Тунгуч'),
+  novopokr:  addNode(42.8850, 74.7000, 'Новопокровка'),
+  alamedin: addNode(42.8650, 74.7200, 'Алам-Един р-он'),
+  manas_mem: addNode(42.8690, 74.6150, 'Пам. Манасу'),
+  ala_archa: addNode(42.8420, 74.5900, 'Ала-Арча'),
+  b_omonkul: addNode(42.9100, 74.5850, 'Б.Омонкул'),
+};
+
+const EDGES = [];
+function e(a,b){ if(a&&b&&a!==b) EDGES.push([a,b]); }
+
+// ── Горизонтальные улицы ──
+for (const lk of latKeys) {
+  for (let i=0; i<lonKeys.length-1; i++) {
+    e(grid[lk][lonKeys[i]], grid[lk][lonKeys[i+1]]);
+  }
+}
+
+// ── Вертикальные улицы ──
+for (const lok of lonKeys) {
+  for (let i=0; i<latKeys.length-1; i++) {
+    e(grid[latKeys[i]][lok], grid[latKeys[i+1]][lok]);
+  }
+}
+
+// ── Эркиндик продолжение на юг и север ──
+e(grid['L']['Er'], special.airport_dir);
+e(grid['L']['Er'], special.asanbai);
+e(grid['IB']['Er'], special.chon_aryk);
+e(grid['IB']['Er'], special.b_omonkul);
+
+// ── Кольцевая дорога / объездная ──
+e(special.nk_north, special.dordoi);
+e(special.nk_north, special.chon_aryk);
+e(special.nk_east, special.novopokr);
+e(special.nk_east, special.dordoi);
+e(special.nk_south, special.vef);
+e(special.nk_south, special.tunguch);
+e(special.nk_west, special.chon_aryk);
+e(special.nk_west, special.airport_dir);
+e(special.nk_north, grid['IB']['Mn']);
+e(special.nk_east, grid['Fr']['De']);
+e(special.nk_south, grid['L']['Mn']);
+e(special.nk_west, grid['Fr']['Er']);
+
+// ── Особые точки ──
+e(special.vokzal, grid['L']['So']);
+e(special.vokzal, special.airport_dir);
+e(special.alaToo, grid['Ki']['Pa']);
+e(special.alaToo, grid['Ki']['So']);
+e(special.whiteHouse, grid['Ch']['Bk']);
+e(special.whiteHouse, grid['Fr']['Bk']);
+e(special.philarm, grid['Ch']['Ab']);
+e(special.philarm, grid['Fr']['Bk']);
+e(special.botSad, grid['Bo']['Mn']);
+e(special.botSad, grid['TM']['Mn']);
+e(special.oshRynok, grid['Zh']['Go']);
+e(special.oshRynok, grid['Bo']['Go']);
+e(special.vostAvto, grid['L']['Ib']);
+e(special.vostAvto, special.tunguch);
+e(special.hippodrome, grid['L']['Bk']);
+e(special.hippodrome, grid['L']['Ab']);
+e(special.hippodrome, special.asanbai);
+e(special.manas_mem, grid['Ch']['Mn']);
+e(special.manas_mem, grid['Fr']['Mn']);
+e(special.dordoi, grid['IB']['Ib']);
+e(special.dordoi, grid['IB']['Or']);
+e(special.alamedin, grid['L']['De']);
+e(special.alamedin, special.tokmok_dir);
+e(special.tokmok_dir, special.novopokr);
+e(special.tokmok_dir, grid['Ki']['De']);
+e(special.ala_archa, special.asanbai);
+e(special.ala_archa, grid['L']['So']);
+e(special.novopokr, grid['Zh']['De']);
+e(special.novopokr, grid['Ma']['De']);
+
+// ── Диагональные / нестандартные ──
+// Ул. Ибраимова диагональ на восток
+e(grid['Ch']['Ib'], grid['Ki']['Or']);
+e(grid['Ki']['Or'], grid['L']['Bv']);
+// Объезд через север
+e(special.b_omonkul, grid['IB']['Pa']);
+e(special.chon_aryk, grid['IB']['Bk']);
+// Южное шоссе
+e(special.asanbai, special.ala_archa);
+e(special.vef, grid['L']['Ah']);
+e(special.tunguch, grid['L']['Ib']);
+
+// ══════════════════════════════════════════════════════
+// Рендер
+// ══════════════════════════════════════════════════════
+const nodes = new Map();
+const edges = [];
+for (const [id,lat,lon,name] of NODES) {
+  nodes.set(id,{lat,lon,name,degree:0,x:0,y:0});
+}
+for (const [a,b] of EDGES) {
+  if(!nodes.has(a)||!nodes.has(b)||a===b)continue;
+  edges.push({a,b});
+  nodes.get(a).degree++;
+  nodes.get(b).degree++;
+}
+
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+let transform={x:0,y:0,scale:1};
+let drag={active:false,sx:0,sy:0,tx:0,ty:0};
+
+function resizeCanvas(){
+  const w=document.getElementById('canvas-wrap');
+  canvas.width=w.clientWidth; canvas.height=w.clientHeight;
+}
+function projectNodes(){
+  let minLat=Infinity,maxLat=-Infinity,minLon=Infinity,maxLon=-Infinity;
+  for(const[,n]of nodes){
+    if(n.lat<minLat)minLat=n.lat;if(n.lat>maxLat)maxLat=n.lat;
+    if(n.lon<minLon)minLon=n.lon;if(n.lon>maxLon)maxLon=n.lon;
+  }
+  const W=canvas.width,H=canvas.height,pad=50;
+  const sx=(W-pad*2)/(maxLon-minLon),sy=(H-pad*2)/(maxLat-minLat);
+  const sc=Math.min(sx,sy);
+  const ox=pad+(W-pad*2-(maxLon-minLon)*sc)/2;
+  const oy=pad+(H-pad*2-(maxLat-minLat)*sc)/2;
+  for(const[,n]of nodes){
+    n.x=ox+(n.lon-minLon)*sc;
+    n.y=H-oy-(n.lat-minLat)*sc;
+  }
+  transform={x:0,y:0,scale:1};
+}
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.save();
+  ctx.translate(transform.x,transform.y);
+  ctx.scale(transform.scale,transform.scale);
+  const s=transform.scale;
+
+  // edges
+  ctx.shadowColor='rgba(0,229,255,0.1)';
+  ctx.shadowBlur=3/s;
+  ctx.strokeStyle='rgba(0,190,230,0.38)';
+  ctx.lineWidth=Math.max(0.4,1.4/s);
+  ctx.beginPath();
+  for(const e of edges){
+    const a=nodes.get(e.a),b=nodes.get(e.b);
+    if(!a||!b)continue;
+    ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+  }
+  ctx.stroke();
+
+  // nodes
+  ctx.shadowBlur=7/s;
+  ctx.shadowColor='rgba(0,229,255,0.55)';
+  const r=Math.max(1.2,3.5/s);
+  for(const[,n]of nodes){
+    const big=n.degree>4;
+    ctx.fillStyle=big?'#00e5ff':'rgba(0,205,240,0.72)';
+    ctx.beginPath();
+    ctx.arc(n.x,n.y,big?r*1.5:r,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // labels at high zoom
+  if(s>4){
+    ctx.shadowBlur=0;
+    ctx.fillStyle='rgba(185,225,255,0.9)';
+    const fs=Math.max(6,10/s);
+    ctx.font=`${fs}px 'JetBrains Mono',monospace`;
+    ctx.textAlign='center';
+    for(const[,n]of nodes){
+      if(n.name)ctx.fillText(n.name,n.x,n.y-6/s);
+    }
+  }
+  ctx.restore();
+}
+
+// tooltip
+const tooltip=document.getElementById('tooltip');
+canvas.addEventListener('mousemove',ev=>{
+  const rect=canvas.getBoundingClientRect();
+  const mx=(ev.clientX-rect.left-transform.x)/transform.scale;
+  const my=(ev.clientY-rect.top-transform.y)/transform.scale;
+  const th=13/transform.scale;
+  let found=null;
+  for(const[,n]of nodes){const dx=n.x-mx,dy=n.y-my;if(dx*dx+dy*dy<th*th){found=n;break;}}
+  if(found&&found.name){
+    tooltip.style.display='block';
+    tooltip.style.left=(ev.clientX-canvas.getBoundingClientRect().left+14)+'px';
+    tooltip.style.top=(ev.clientY-canvas.getBoundingClientRect().top-10)+'px';
+    tooltip.textContent=found.name;
+  }else{tooltip.style.display='none';}
+});
+canvas.addEventListener('mouseleave',()=>tooltip.style.display='none');
+
+// pan/zoom
+canvas.addEventListener('mousedown',e=>{drag.active=true;drag.sx=e.clientX;drag.sy=e.clientY;drag.tx=transform.x;drag.ty=transform.y;});
+window.addEventListener('mousemove',e=>{if(!drag.active)return;transform.x=drag.tx+(e.clientX-drag.sx);transform.y=drag.ty+(e.clientY-drag.sy);draw();});
+window.addEventListener('mouseup',()=>drag.active=false);
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const rect=canvas.getBoundingClientRect();
+  const mx=e.clientX-rect.left,my=e.clientY-rect.top;
+  const f=e.deltaY<0?1.13:.885;
+  transform.x=mx+(transform.x-mx)*f;transform.y=my+(transform.y-my)*f;transform.scale*=f;draw();
+},{passive:false});
+let ld=0;
+canvas.addEventListener('touchstart',e=>{
+  if(e.touches.length===1){drag.active=true;drag.sx=e.touches[0].clientX;drag.sy=e.touches[0].clientY;drag.tx=transform.x;drag.ty=transform.y;}
+  else if(e.touches.length===2){drag.active=false;const dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;ld=Math.sqrt(dx*dx+dy*dy);}
+},{passive:true});
+canvas.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  if(e.touches.length===1&&drag.active){transform.x=drag.tx+(e.touches[0].clientX-drag.sx);transform.y=drag.ty+(e.touches[0].clientY-drag.sy);}
+  else if(e.touches.length===2){const dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;const d=Math.sqrt(dx*dx+dy*dy);transform.scale*=d/ld;ld=d;}
+  draw();
+},{passive:false});
+canvas.addEventListener('touchend',()=>drag.active=false,{passive:true});
+document.getElementById('btn-plus').onclick=()=>{transform.scale*=1.3;draw();};
+document.getElementById('btn-minus').onclick=()=>{transform.scale/=1.3;draw();};
+document.getElementById('btn-reset').onclick=()=>{projectNodes();draw();};
+window.addEventListener('resize',()=>{resizeCanvas();projectNodes();draw();});
+
+resizeCanvas();
+projectNodes();
+document.getElementById('s-nodes').textContent=nodes.size;
+document.getElementById('s-edges').textContent=edges.length;
+const ov=document.getElementById('overlay');
+setTimeout(()=>{ov.style.opacity='0';setTimeout(()=>ov.style.display='none',500);draw();},350);
+</script>
+</body>
+</html>

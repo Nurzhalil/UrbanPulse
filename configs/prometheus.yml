@@ -1,0 +1,43 @@
+# Prometheus configuration for traffic forecasting monitoring
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'traffic_forecast'
+    environment: 'production'
+
+scrape_configs:
+  # API Server metrics
+  - job_name: 'urban-pulse-api'
+    static_configs:
+      - targets: ['localhost:8001']
+    scrape_interval: 10s
+
+  # Training Service
+  - job_name: 'training'
+    static_configs:
+      - targets: ['localhost:8002']
+    scrape_interval: 30s
+
+  # Database
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['localhost:9187']
+    scrape_interval: 15s
+
+  # Redis
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['localhost:9121']
+    scrape_interval: 15s
+
+# Alerting rules
+rule_files:
+  - 'alerts.yml'
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - localhost:9093
